@@ -39,7 +39,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.usloop.app.ui.screens.CameraScreen
+import com.usloop.app.ui.screens.LoginScreen
 import com.usloop.app.ui.screens.PermissionsGateScreen
 import com.usloop.app.ui.screens.PreviewScreen
 import com.usloop.app.ui.screens.TodayScreen
@@ -48,6 +52,7 @@ import com.usloop.app.ui.theme.HandDrawnChipShape
 import com.usloop.app.ui.theme.TinyCameraDoodle
 import com.usloop.app.ui.theme.UsloopColors
 import com.usloop.app.ui.theme.UsloopTheme
+import io.github.jan.supabase.auth.status.SessionStatus
 
 enum class MainTab(val label: String, val icon: ImageVector) {
     CAMERA("Camera", Icons.Outlined.Videocam),
@@ -72,12 +77,34 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun UsloopAppRoot(app: UsloopApplication) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val sessionStatus by app.authRepository.sessionStatus
+        .collectAsStateWithLifecycle(initialValue = SessionStatus.Initializing)
+    var forceLoggedIn by remember { mutableStateOf(false) }
+
     var permissionsReady by remember {
         mutableStateOf(readPermissionState(context).requiredGranted)
     }
     var selectedTab by remember { mutableStateOf(MainTab.CAMERA) }
     var isRecording by remember { mutableStateOf(false) }
     var previewClipId by remember { mutableStateOf<String?>(null) }
+
+    val isAuthenticated = forceLoggedIn || when (sessionStatus) {
+        is SessionStatus.Authenticated -> true
+        is SessionStatus.RefreshFailure -> app.preferences.cachedUsername != null
+        is SessionStatus.Initializing -> {
+            SplashScreen()
+            return
+        }
+        is SessionStatus.NotAuthenticated -> false
+    }
+
+    if (!isAuthenticated) {
+        LoginScreen(
+            authRepository = app.authRepository,
+            onAuthenticated = { forceLoggedIn = true }
+        )
+        return
+    }
 
     if (!permissionsReady) {
         PermissionsGateScreen(
@@ -199,6 +226,25 @@ private fun UsloopBottomBar(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SplashScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(UsloopColors.Paper),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Image(
+            painter = painterResource(R.drawable.usloop_logo),
+            contentDescription = "USLOOP",
+            modifier = Modifier.size(120.dp)
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(text = "USLOOP", style = MaterialTheme.typography.displayLarge)
     }
 }
 

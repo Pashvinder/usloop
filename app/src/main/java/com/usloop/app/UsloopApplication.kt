@@ -7,6 +7,8 @@ import com.usloop.app.data.local.ClipRepository
 import com.usloop.app.data.local.ClipRetentionManager
 import com.usloop.app.data.local.RoomRetentionStore
 import com.usloop.app.data.local.VlogEntity
+import com.usloop.app.data.remote.AuthRepository
+import com.usloop.app.data.remote.SupabaseProvider
 import com.usloop.app.media.VlogBuilder
 import com.usloop.app.workers.BuildVlogWorker
 import kotlinx.coroutines.CoroutineScope
@@ -20,6 +22,9 @@ class UsloopApplication : Application() {
 
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val preferences: AppPreferences by lazy { AppPreferences(this) }
+    val authRepository: AuthRepository by lazy {
+        AuthRepository(SupabaseProvider.client, preferences)
+    }
     val clipRepository: ClipRepository by lazy {
         ClipRepository(this, database.clipDao(), database.vlogDao())
     }
