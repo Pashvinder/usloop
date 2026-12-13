@@ -38,9 +38,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import com.usloop.app.ui.screens.CameraScreen
 import com.usloop.app.ui.screens.PermissionsGateScreen
 import com.usloop.app.ui.screens.PreviewScreen
+import com.usloop.app.ui.screens.TodayScreen
 import com.usloop.app.ui.screens.readPermissionState
 import com.usloop.app.ui.theme.HandDrawnChipShape
 import com.usloop.app.ui.theme.TinyCameraDoodle
@@ -124,9 +126,17 @@ fun UsloopAppRoot(app: UsloopApplication) {
                         previewClipId = clipId
                     }
                 )
-                MainTab.TODAY -> SimplePlaceholderTab(
-                    title = "Today",
-                    message = "Clips and Make vlog are coming in the next step."
+                MainTab.TODAY -> TodayScreen(
+                    clipRepository = app.clipRepository,
+                    vlogDao = app.database.vlogDao(),
+                    onGoToCamera = { selectedTab = MainTab.CAMERA },
+                    onShareVlog = {
+                        Toast.makeText(
+                            context,
+                            "Sharing with friends is enabled once signed in.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 )
                 MainTab.FRIENDS -> SimplePlaceholderTab(
                     title = "Friends",
