@@ -75,12 +75,19 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.usloop.app.data.local.AppPreferences
 import com.usloop.app.data.local.ClipDurationOption
+import com.usloop.app.data.local.ClipEntity
 import com.usloop.app.data.local.ClipRepository
+import com.usloop.app.media.BoomerangProcessor
 import com.usloop.app.ui.theme.DoodleArrowDown
+import com.usloop.app.ui.theme.HandDrawnCardShape
 import com.usloop.app.ui.theme.HandDrawnChipShape
 import com.usloop.app.ui.theme.JournalButton
 import com.usloop.app.ui.theme.JournalChip
+import com.usloop.app.ui.theme.JournalTextButton
+import com.usloop.app.ui.theme.TinyCameraDoodle
 import com.usloop.app.ui.theme.UsloopColors
+import com.usloop.app.ui.theme.UsloopDoodleLoader
+import com.usloop.app.workers.BuildVlogWorker
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -109,6 +116,8 @@ fun CameraScreen(
     var flashWarmth by remember { mutableFloatStateOf(preferences.frontFlashWarmth) }
     var flashIntensity by remember { mutableFloatStateOf(preferences.frontFlashIntensity) }
     var isRecording by remember { mutableStateOf(false) }
+    var isProcessingBoomerang by remember { mutableStateOf(false) }
+    var showSavedClipsDialog by remember { mutableStateOf(false) }
     var elapsedMs by remember { mutableLongStateOf(0L) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var showFirstUseArrow by remember { mutableStateOf(!preferences.hasRecordedAnyClip) }
@@ -280,10 +289,16 @@ fun CameraScreen(
                             } else {
                                 val recordedMs = event.recordingStats.recordedDurationNanos / 1_000_000L
                                 scope.launch {
-                                    // Store measured duration while keeping status pending until Preview tick
-                                    clipRepository.confirmClipPendingDuration(pendingClip.id, recordedMs)
+                                    if (selectedOption.isBoomerang) {
+                                        isProcessingBoomerang = true
+                                        val boomMs = BoomerangProcessor.createBoomerangInPlace(outputFile)
+                                        clipRepository.confirmClipPendingDuration(pendingClip.id, boomMs)
+                                        isProcessingBoomerang = false
+                                    } else {
+                                        clipRepository.confirmClipPendingDuration(pendingClip.id, recordedMs)
+                                    }
+                                    onClipRecorded(pendingClip.id)
                                 }
-                                onClipRecorded(pendingClip.id)
                             }
                         }
                     }
@@ -373,6 +388,7 @@ fun CameraScreen(
                         .clip(HandDrawnChipShape)
                         .background(UsloopColors.Paper, HandDrawnChipShape)
                         .border(2.dp, UsloopColors.Ink, HandDrawnChipShape)
+                        .clickable(enabled = !isRecording) { showSavedClipsDialog = true }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     val label = if (todayCount == 1) "1 clip today" else "$todayCount clips today"
@@ -559,6 +575,164 @@ fun CameraScreen(
                                 .border(2.dp, UsloopColors.Ink, CircleShape)
                         )
                     }
+                }
+            }
+        }
+
+        if (isProcessingBoomerang) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.65f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    UsloopDoodleLoader()
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Making Boomerang...",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+
+        if (showSavedClipsDialog) {
+            SavedClipsModal(
+                clipRepository = clipRepository,
+                onDismiss = { showSavedClipsDialog = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedClipsModal(
+    clipRepository: ClipRepository,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val allClips by clipRepository.observeAllSavedClips()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val grouped = remember(allClips) {
+        allClips.groupBy { it.vlogDate }.toSortedMap(compareByDescending { it })
+    }
+    var playingClip by remember { mutableStateOf<ClipEntity?>(null) }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(UsloopColors.Paper)
+                .safeDrawingPadding()
+                .padding(16.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(text = "Saved Clips", style = MaterialTheme.typography.headlineMedium)
+                    JournalTextButton(
+                        text = "Close",
+                        onClick = onDismiss,
+                        containerColor = UsloopColors.Paper
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                if (grouped.isEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        TinyCameraDoodle()
+                        Spacer(Modifier.height(10.dp))
+                        Text("No saved clips yet.", style = MaterialTheme.typography.titleMedium)
+                    }
+                } else {
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        grouped.forEach { (date, dayClips) ->
+                            item(key = "hdr_$date") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(UsloopColors.Butter.copy(alpha = 0.55f), HandDrawnChipShape)
+                                        .border(2.dp, UsloopColors.Ink, HandDrawnChipShape)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(text = date, style = MaterialTheme.typography.titleMedium)
+                                    JournalTextButton(
+                                        text = "Make vlog",
+                                        onClick = {
+                                            BuildVlogWorker.enqueue(context, date)
+                                            onDismiss()
+                                        },
+                                        containerColor = UsloopColors.Peach
+                                    )
+                                }
+                            }
+                            items(dayClips.size, key = { idx -> dayClips[idx].id }) { idx ->
+                                val c = dayClips[idx]
+                                val timeStr = java.text.SimpleDateFormat("h:mm a", Locale.getDefault())
+                                    .format(java.util.Date(c.startedAt))
+                                val secStr = "${((c.durationMs + 500L) / 1000L).coerceAtLeast(1L)}s"
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(HandDrawnCardShape)
+                                        .background(UsloopColors.Paper, HandDrawnCardShape)
+                                        .border(2.dp, UsloopColors.Ink, HandDrawnCardShape)
+                                        .clickable { playingClip = c }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(text = "$timeStr • $secStr", style = MaterialTheme.typography.bodyLarge)
+                                    JournalTextButton(
+                                        text = "Delete",
+                                        onClick = { scope.launch { clipRepository.deleteClip(c.id) } },
+                                        containerColor = UsloopColors.Rose
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    playingClip?.let { clip ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { playingClip = null }) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(UsloopColors.Paper, HandDrawnCardShape)
+                    .border(2.dp, UsloopColors.Ink, HandDrawnCardShape)
+                    .padding(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = java.text.SimpleDateFormat("h:mm a", Locale.getDefault())
+                            .format(java.util.Date(clip.startedAt)),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    JournalTextButton(
+                        text = "Close",
+                        onClick = { playingClip = null },
+                        containerColor = UsloopColors.Paper
+                    )
                 }
             }
         }

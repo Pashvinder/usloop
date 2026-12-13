@@ -30,7 +30,13 @@ class UsloopApplication : Application() {
         AuthRepository(SupabaseProvider.client, preferences)
     }
     val socialRepository: SocialRepository by lazy {
-        SocialRepository(this, SupabaseProvider.client, authRepository, database.vlogDao())
+        SocialRepository(
+            this,
+            SupabaseProvider.client,
+            authRepository,
+            database.vlogDao(),
+            database.socialCacheDao()
+        )
     }
     val shareManager: ShareManager by lazy {
         ShareManager(

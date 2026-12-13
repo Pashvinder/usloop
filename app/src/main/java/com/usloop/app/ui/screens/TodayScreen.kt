@@ -663,6 +663,14 @@ private fun VlogPlayerCard(
                 )
             }
 
+            var showTapFeedback by remember { mutableStateOf(false) }
+            LaunchedEffect(showTapFeedback) {
+                if (showTapFeedback) {
+                    delay(550L)
+                    showTapFeedback = false
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -670,6 +678,10 @@ private fun VlogPlayerCard(
                     .clip(HandDrawnChipShape)
                     .background(Color.Black, HandDrawnChipShape)
                     .border(2.dp, UsloopColors.Ink, HandDrawnChipShape)
+                    .clickable {
+                        if (player.isPlaying) player.pause() else player.play()
+                        showTapFeedback = true
+                    }
             ) {
                 AndroidView(
                     factory = { ctx ->
@@ -681,6 +693,46 @@ private fun VlogPlayerCard(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (showTapFeedback || !isPlaying) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(56.dp)
+                            .background(Color.Black.copy(alpha = 0.45f), HandDrawnChipShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = if (isPlaying) "Pause" else "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 10.dp, bottom = 34.dp)
+                        .size(40.dp)
+                        .clip(HandDrawnChipShape)
+                        .background(UsloopColors.Paper.copy(alpha = 0.85f), HandDrawnChipShape)
+                        .border(1.5.dp, UsloopColors.Ink, HandDrawnChipShape)
+                        .clickable { isMuted = !isMuted },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) {
+                            Icons.AutoMirrored.Outlined.VolumeOff
+                        } else {
+                            Icons.AutoMirrored.Outlined.VolumeUp
+                        },
+                        contentDescription = if (isMuted) "Unmute" else "Mute",
+                        tint = UsloopColors.Ink,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
 
             Slider(
@@ -696,53 +748,6 @@ private fun VlogPlayerCard(
                     inactiveTrackColor = UsloopColors.PaperBorderTint
                 )
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                JournalButton(
-                    onClick = {
-                        if (player.isPlaying) player.pause() else player.play()
-                    },
-                    modifier = Modifier.weight(1f),
-                    containerColor = UsloopColors.Paper
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Play",
-                        tint = UsloopColors.Ink,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isPlaying) "Pause" else "Play",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-
-                JournalButton(
-                    onClick = { isMuted = !isMuted },
-                    modifier = Modifier.weight(1f),
-                    containerColor = UsloopColors.Paper
-                ) {
-                    Icon(
-                        imageVector = if (isMuted) {
-                            Icons.AutoMirrored.Outlined.VolumeOff
-                        } else {
-                            Icons.AutoMirrored.Outlined.VolumeUp
-                        },
-                        contentDescription = "Mute",
-                        tint = UsloopColors.Ink,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isMuted) "Muted" else "Sound",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

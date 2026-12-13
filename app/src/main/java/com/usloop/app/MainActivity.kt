@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Movie
@@ -33,9 +35,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -130,7 +134,6 @@ fun UsloopAppRoot(
     var permissionsReady by remember {
         mutableStateOf(readPermissionState(context).requiredGranted)
     }
-    var selectedTab by remember(requestedTab) { mutableStateOf(requestedTab) }
     var isRecording by remember { mutableStateOf(false) }
     var previewClipId by remember { mutableStateOf<String?>(null) }
 
@@ -215,24 +218,42 @@ fun UsloopAppRoot(
     }
 
     val showBottomBar = !isRecording
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(
+        initialPage = requestedTab.ordinal,
+        pageCount = { MainTab.entries.size }
+    )
+
+    LaunchedEffect(requestedTab) {
+        if (pagerState.currentPage != requestedTab.ordinal) {
+            pagerState.animateScrollToPage(requestedTab.ordinal)
+        }
+    }
+
+    val currentTab = MainTab.entries[pagerState.currentPage]
 
     Scaffold(
         containerColor = UsloopColors.Paper,
         bottomBar = {
             if (showBottomBar) {
                 UsloopBottomBar(
-                    selectedTab = selectedTab,
-                    onSelectTab = { selectedTab = it }
+                    selectedTab = currentTab,
+                    onSelectTab = { tab ->
+                        scope.launch { pagerState.animateScrollToPage(tab.ordinal) }
+                    }
                 )
             }
         }
     ) { innerPadding ->
-        Box(
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 3,
+            userScrollEnabled = !isRecording,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(bottom = if (showBottomBar) innerPadding.calculateBottomPadding() else 0.dp)
-        ) {
-            when (selectedTab) {
+        ) { page ->
+            when (MainTab.entries[page]) {
                 MainTab.CAMERA -> CameraScreen(
                     clipRepository = app.clipRepository,
                     preferences = app.preferences,
@@ -246,8 +267,8 @@ fun UsloopAppRoot(
                     clipRepository = app.clipRepository,
                     vlogDao = app.database.vlogDao(),
                     socialRepository = app.socialRepository,
-                    onGoToCamera = { selectedTab = MainTab.CAMERA },
-                    onGoToFriends = { selectedTab = MainTab.FRIENDS }
+                    onGoToCamera = { scope.launch { pagerState.animateScrollToPage(MainTab.CAMERA.ordinal) } },
+                    onGoToFriends = { scope.launch { pagerState.animateScrollToPage(MainTab.FRIENDS.ordinal) } }
                 )
                 MainTab.FRIENDS -> FriendsScreen(
                     socialRepository = app.socialRepository,
@@ -266,7 +287,7 @@ fun UsloopAppRoot(
                         openedFriendChat = null
                         openedFriendProfile = null
                         openedMyVlogs = false
-                        selectedTab = MainTab.CAMERA
+                        scope.launch { pagerState.scrollToPage(MainTab.CAMERA.ordinal) }
                     }
                 )
                 MainTab.ME -> ProfileScreen(

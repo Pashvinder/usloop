@@ -47,6 +47,9 @@ interface ClipDao {
 
     @Query("SELECT MAX(startedAt) FROM clips WHERE status = 'saved'")
     suspend fun getLastSavedClipTime(): Long?
+
+    @Query("SELECT * FROM clips WHERE status = 'saved' ORDER BY startedAt DESC")
+    fun observeAllSavedClips(): Flow<List<ClipEntity>>
 }
 
 @Dao
@@ -67,14 +70,59 @@ interface VlogDao {
     suspend fun getAllVlogs(): List<VlogEntity>
 }
 
+@Dao
+interface SocialCacheDao {
+    @Query("SELECT * FROM cached_friends")
+    fun observeFriends(): Flow<List<CachedFriendEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFriends(list: List<CachedFriendEntity>)
+
+    @Query("DELETE FROM cached_friends")
+    suspend fun clearFriends()
+
+    @Query(
+        "SELECT * FROM cached_messages " +
+            "WHERE (sender = :myId AND receiver = :friendId) OR (sender = :friendId AND receiver = :myId) " +
+            "ORDER BY COALESCE(serverId, 9223372036854775807) DESC, createdAt DESC LIMIT :limit"
+    )
+    fun observeConversation(myId: String, friendId: String, limit: Int): Flow<List<CachedMessageEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMessages(list: List<CachedMessageEntity>)
+
+    @Query("DELETE FROM cached_messages WHERE localId = :localId")
+    suspend fun deleteMessageByLocalId(localId: String)
+
+    @Query("SELECT * FROM cached_profiles WHERE id = :id LIMIT 1")
+    fun observeProfile(id: String): Flow<CachedProfileEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProfile(profile: CachedProfileEntity)
+
+    @Query("SELECT * FROM cached_remote_vlogs")
+    fun observeRemoteVlogs(): Flow<List<CachedRemoteVlogEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRemoteVlogs(list: List<CachedRemoteVlogEntity>)
+}
+
 @Database(
-    entities = [ClipEntity::class, VlogEntity::class],
-    version = 1,
+    entities = [
+        ClipEntity::class,
+        VlogEntity::class,
+        CachedFriendEntity::class,
+        CachedMessageEntity::class,
+        CachedProfileEntity::class,
+        CachedRemoteVlogEntity::class
+    ],
+    version = 2,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun clipDao(): ClipDao
     abstract fun vlogDao(): VlogDao
+    abstract fun socialCacheDao(): SocialCacheDao
 
     companion object {
         @Volatile
@@ -86,7 +134,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "usloop.db"
-                ).build().also { instance = it }
+                ).fallbackToDestructiveMigration(true).build().also { instance = it }
             }
         }
     }

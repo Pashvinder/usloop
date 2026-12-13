@@ -33,7 +33,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -73,6 +72,7 @@ import com.usloop.app.ui.theme.JournalTextButton
 import com.usloop.app.ui.theme.SquiggleUnderline
 import com.usloop.app.ui.theme.TinyCameraDoodle
 import com.usloop.app.ui.theme.UsloopColors
+import com.usloop.app.ui.theme.UsloopDoodleLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,6 +109,7 @@ fun ProfileScreen(
     var currentNickname by remember(friend?.friendId) { mutableStateOf(friend?.nickname) }
     var showNicknameDialog by remember { mutableStateOf(false) }
     var showDecorPicker by remember { mutableStateOf(false) }
+    var showDatePicker by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -342,58 +343,20 @@ fun ProfileScreen(
 
         if (filterMode == VlogFilterMode.DATE) {
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = singleDate,
-                onValueChange = { singleDate = it.take(10) },
-                placeholder = { Text("YYYY-MM-DD", style = MaterialTheme.typography.bodyMedium) },
-                singleLine = true,
-                shape = HandDrawnChipShape,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = UsloopColors.Ink,
-                    unfocusedBorderColor = UsloopColors.Ink,
-                    focusedContainerColor = UsloopColors.Paper,
-                    unfocusedContainerColor = UsloopColors.Paper,
-                    cursorColor = UsloopColors.Ink
-                ),
+            JournalTextButton(
+                text = if (singleDate.isBlank()) "Pick a date" else "Date: $singleDate",
+                onClick = { showDatePicker = true },
+                containerColor = UsloopColors.Butter,
                 modifier = Modifier.fillMaxWidth()
             )
         } else if (filterMode == VlogFilterMode.RANGE) {
             Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = fromDate,
-                    onValueChange = { fromDate = it.take(10) },
-                    placeholder = { Text("From YYYY-MM-DD", style = MaterialTheme.typography.bodyMedium) },
-                    singleLine = true,
-                    shape = HandDrawnChipShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = UsloopColors.Ink,
-                        unfocusedBorderColor = UsloopColors.Ink,
-                        focusedContainerColor = UsloopColors.Paper,
-                        unfocusedContainerColor = UsloopColors.Paper,
-                        cursorColor = UsloopColors.Ink
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = toDate,
-                    onValueChange = { toDate = it.take(10) },
-                    placeholder = { Text("To YYYY-MM-DD", style = MaterialTheme.typography.bodyMedium) },
-                    singleLine = true,
-                    shape = HandDrawnChipShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = UsloopColors.Ink,
-                        unfocusedBorderColor = UsloopColors.Ink,
-                        focusedContainerColor = UsloopColors.Paper,
-                        unfocusedContainerColor = UsloopColors.Paper,
-                        cursorColor = UsloopColors.Ink
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            JournalTextButton(
+                text = if (fromDate.isBlank() && toDate.isBlank()) "Pick date range" else "$fromDate to $toDate",
+                onClick = { showDatePicker = true },
+                containerColor = UsloopColors.Butter,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         Spacer(Modifier.height(10.dp))
@@ -401,7 +364,7 @@ fun ProfileScreen(
         // Vertical stack of vlogs, newest on top
         if (isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = UsloopColors.Ink)
+                UsloopDoodleLoader()
             }
         } else if (filteredVlogs.isEmpty()) {
             Column(
@@ -440,6 +403,24 @@ fun ProfileScreen(
             socialRepository = socialRepository,
             onReply = {},
             onDismiss = { playingVlog = null }
+        )
+    }
+
+    if (showDatePicker) {
+        VisualDatePickerDialog(
+            isRangeMode = filterMode == VlogFilterMode.RANGE,
+            initialStart = if (filterMode == VlogFilterMode.RANGE) fromDate else singleDate,
+            initialEnd = toDate,
+            onDismiss = { showDatePicker = false },
+            onConfirm = { start, end ->
+                if (filterMode == VlogFilterMode.RANGE) {
+                    fromDate = start
+                    toDate = end.ifBlank { start }
+                } else {
+                    singleDate = start
+                }
+                showDatePicker = false
+            }
         )
     }
 
@@ -552,6 +533,123 @@ fun ProfileScreen(
             }
         )
     }
+}
+
+@Composable
+private fun VisualDatePickerDialog(
+    isRangeMode: Boolean,
+    initialStart: String,
+    initialEnd: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit
+) {
+    var month by remember { mutableStateOf(java.time.YearMonth.now()) }
+    var startSel by remember { mutableStateOf(initialStart) }
+    var endSel by remember { mutableStateOf(initialEnd) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = UsloopColors.Paper,
+        shape = HandDrawnCardShape,
+        modifier = Modifier.border(2.dp, UsloopColors.Ink, HandDrawnCardShape),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                JournalTextButton(
+                    text = "<",
+                    onClick = { month = month.minusMonths(1) },
+                    containerColor = UsloopColors.Paper
+                )
+                Text(
+                    text = "${month.month.name.lowercase().replaceFirstChar { it.uppercase() }} ${month.year}",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                JournalTextButton(
+                    text = ">",
+                    onClick = { month = month.plusMonths(1) },
+                    containerColor = UsloopColors.Paper
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val first = month.atDay(1)
+                val lead = first.dayOfWeek.value - 1
+                val days = month.lengthOfMonth()
+                val rows = (lead + days + 6) / 7
+                for (r in 0 until rows) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        for (c in 0 until 7) {
+                            val d = r * 7 + c - lead + 1
+                            if (d in 1..days) {
+                                val dateStr = java.time.LocalDate.of(month.year, month.month, d).toString()
+                                val selected = dateStr == startSel || dateStr == endSel
+                                val inRange = isRangeMode && startSel.isNotBlank() && endSel.isNotBlank() &&
+                                    dateStr >= startSel && dateStr <= endSel
+                                val bg = when {
+                                    selected -> UsloopColors.Peach
+                                    inRange -> UsloopColors.Butter
+                                    else -> UsloopColors.Paper
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(HandDrawnChipShape)
+                                        .background(bg, HandDrawnChipShape)
+                                        .border(1.dp, UsloopColors.Ink, HandDrawnChipShape)
+                                        .clickable {
+                                            if (!isRangeMode) {
+                                                onConfirm(dateStr, dateStr)
+                                            } else if (startSel.isBlank() || endSel.isNotBlank()) {
+                                                startSel = dateStr
+                                                endSel = ""
+                                            } else if (dateStr < startSel) {
+                                                endSel = startSel
+                                                startSel = dateStr
+                                            } else {
+                                                endSel = dateStr
+                                            }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = d.toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected || inRange) UsloopColors.OnPastel else UsloopColors.Ink
+                                    )
+                                }
+                            } else {
+                                Spacer(Modifier.weight(1f).height(36.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (isRangeMode && startSel.isNotBlank()) {
+                JournalTextButton(
+                    text = "Apply",
+                    onClick = { onConfirm(startSel, endSel.ifBlank { startSel }) },
+                    containerColor = UsloopColors.Peach
+                )
+            }
+        },
+        dismissButton = {
+            JournalTextButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                containerColor = UsloopColors.Paper
+            )
+        }
+    )
 }
 
 @Composable

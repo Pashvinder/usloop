@@ -2,6 +2,11 @@ package com.usloop.app.data.remote
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.usloop.app.data.local.CachedFriendEntity
+import com.usloop.app.data.local.CachedMessageEntity
+import com.usloop.app.data.local.CachedProfileEntity
+import com.usloop.app.data.local.CachedRemoteVlogEntity
+import com.usloop.app.data.local.SocialCacheDao
 import com.usloop.app.data.local.VlogDao
 import com.usloop.app.media.GallerySaver
 import com.usloop.app.media.VlogBuilder
@@ -40,13 +45,183 @@ class SocialRepository(
     private val context: Context,
     private val client: SupabaseClient,
     private val authRepository: AuthRepository,
-    private val vlogDao: VlogDao
+    private val vlogDao: VlogDao,
+    private val cacheDao: SocialCacheDao
 ) {
     private val readPrefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("usloop_read_markers", Context.MODE_PRIVATE)
 
     private val cacheRoot: File
         get() = File(context.filesDir, "cache_vlogs").apply { mkdirs() }
+
+    fun observeCachedFriends(): Flow<List<CachedFriendEntity>> = cacheDao.observeFriends()
+
+    fun observeCachedConversation(friendId: String, limit: Int = 30): Flow<List<CachedMessageEntity>> {
+        val myId = authRepository.currentUserId().orEmpty()
+        return cacheDao.observeConversation(myId, friendId, limit)
+    }
+
+    fun observeCachedProfile(userId: String): Flow<CachedProfileEntity?> =
+        cacheDao.observeProfile(userId)
+
+    suspend fun syncFriendsToCache(): Result<Triple<List<PendingRequestSummary>, List<FriendSummary>, List<PendingRequestSummary>>> {
+        val res = loadFriendsAndRequests()
+        res.onSuccess { (inc, acc, out) ->
+            val entities = buildList {
+                acc.forEach {
+                    add(
+                        CachedFriendEntity(
+                            friendId = it.friendId,
+                            friendshipId = it.friendshipId,
+                            username = it.username,
+                            nickname = it.nickname,
+                            avatarPath = it.avatarPath,
+                            avatarDecor = it.avatarDecor,
+                            lastMessage = it.lastMessage,
+                            lastMessageAt = it.lastMessageAt,
+                            hasUnread = it.hasUnread,
+                            relationType = "accepted"
+                        )
+                    )
+                }
+                inc.forEach {
+                    add(
+                        CachedFriendEntity(
+                            friendId = it.fromUserId,
+                            friendshipId = it.friendshipId,
+                            username = it.fromUsername,
+                            relationType = "incoming"
+                        )
+                    )
+                }
+                out.forEach {
+                    add(
+                        CachedFriendEntity(
+                            friendId = it.fromUserId,
+                            friendshipId = it.friendshipId,
+                            username = it.fromUsername,
+                            relationType = "outgoing"
+                        )
+                    )
+                }
+            }
+            cacheDao.clearFriends()
+            cacheDao.upsertFriends(entities)
+        }
+        return res
+    }
+
+    suspend fun syncLatestMessagesToCache(friendId: String, limit: Int = 30): Result<List<MessageDto>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val myId = authRepository.currentUserId() ?: error("Not logged in.")
+                val list = client.postgrest["messages"]
+                    .select {
+                        filter {
+                            or {
+                                and {
+                                    eq("sender", myId)
+                                    eq("receiver", friendId)
+                                }
+                                and {
+                                    eq("sender", friendId)
+                                    eq("receiver", myId)
+                                }
+                            }
+                        }
+                        order("id", Order.DESCENDING)
+                        limit(limit.toLong())
+                    }
+                    .decodeList<MessageDto>()
+
+                val cached = list.map { m ->
+                    CachedMessageEntity(
+                        localId = "srv_${m.id}",
+                        serverId = m.id,
+                        sender = m.sender,
+                        receiver = m.receiver,
+                        body = m.body,
+                        vlogId = m.vlogId,
+                        createdAt = m.createdAt,
+                        isPending = false
+                    )
+                }
+                cacheDao.upsertMessages(cached)
+                val maxIncoming = list.filter { it.sender == friendId }.maxOfOrNull { it.id ?: 0L } ?: 0L
+                if (maxIncoming > 0L) markConversationRead(friendId, maxIncoming)
+                list
+            }
+        }
+
+    suspend fun loadOlderMessagesToCache(friendId: String, oldestServerId: Long, pageSize: Int = 30): Result<Int> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val myId = authRepository.currentUserId() ?: error("Not logged in.")
+                val list = client.postgrest["messages"]
+                    .select {
+                        filter {
+                            lt("id", oldestServerId)
+                            or {
+                                and {
+                                    eq("sender", myId)
+                                    eq("receiver", friendId)
+                                }
+                                and {
+                                    eq("sender", friendId)
+                                    eq("receiver", myId)
+                                }
+                            }
+                        }
+                        order("id", Order.DESCENDING)
+                        limit(pageSize.toLong())
+                    }
+                    .decodeList<MessageDto>()
+                val cached = list.map { m ->
+                    CachedMessageEntity(
+                        localId = "srv_${m.id}",
+                        serverId = m.id,
+                        sender = m.sender,
+                        receiver = m.receiver,
+                        body = m.body,
+                        vlogId = m.vlogId,
+                        createdAt = m.createdAt,
+                        isPending = false
+                    )
+                }
+                cacheDao.upsertMessages(cached)
+                list.size
+            }
+        }
+
+    suspend fun sendMessageOptimistic(
+        friendId: String,
+        body: String,
+        vlogId: String? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val myId = authRepository.currentUserId() ?: return@withContext Result.failure(IllegalStateException("Not logged in."))
+        val trimmed = body.trim()
+        if (trimmed.isEmpty() || trimmed.length > 1000) {
+            return@withContext Result.failure(IllegalArgumentException("Message must be 1 to 1000 characters."))
+        }
+        val tempId = "pend_${java.util.UUID.randomUUID()}"
+        val optimistic = CachedMessageEntity(
+            localId = tempId,
+            serverId = null,
+            sender = myId,
+            receiver = friendId,
+            body = trimmed,
+            vlogId = vlogId,
+            createdAt = java.time.Instant.now().toString(),
+            isPending = true
+        )
+        cacheDao.upsertMessages(listOf(optimistic))
+        val res = sendMessage(friendId, trimmed, vlogId)
+        if (res.isSuccess) {
+            cacheDao.deleteMessageByLocalId(tempId)
+            syncLatestMessagesToCache(friendId, 30)
+        }
+        res
+    }
 
     suspend fun loadFriendsAndRequests(): Result<Triple<List<PendingRequestSummary>, List<FriendSummary>, List<PendingRequestSummary>>> =
         withContext(Dispatchers.IO) {

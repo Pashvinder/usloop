@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -66,6 +65,7 @@ import com.usloop.app.ui.theme.JournalCard
 import com.usloop.app.ui.theme.JournalTextButton
 import com.usloop.app.ui.theme.SquiggleUnderline
 import com.usloop.app.ui.theme.UsloopColors
+import com.usloop.app.ui.theme.UsloopDoodleLoader
 import kotlinx.coroutines.launch
 
 @Composable
@@ -85,7 +85,7 @@ fun FriendsScreen(
     var isAdding by remember { mutableStateOf(false) }
     var addFeedback by remember { mutableStateOf<String?>(null) }
 
-    var isLoading by remember { mutableStateOf(true) }
+    var isLoading by remember { mutableStateOf(false) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var incoming by remember { mutableStateOf<List<PendingRequestSummary>>(emptyList()) }
     var friends by remember { mutableStateOf<List<FriendSummary>>(emptyList()) }
@@ -93,12 +93,40 @@ fun FriendsScreen(
 
     var showSettings by remember { mutableStateOf(false) }
 
+    // Instant local-first cache observation
+    LaunchedEffect(Unit) {
+        socialRepository.observeCachedFriends().collect { cached ->
+            if (cached.isNotEmpty()) {
+                friends = cached.filter { it.relationType == "accepted" }.map {
+                    FriendSummary(
+                        friendshipId = it.friendshipId,
+                        friendId = it.friendId,
+                        username = it.username,
+                        nickname = it.nickname,
+                        avatarPath = it.avatarPath,
+                        avatarDecor = it.avatarDecor,
+                        lastMessage = it.lastMessage,
+                        lastMessageAt = it.lastMessageAt,
+                        hasUnread = it.hasUnread
+                    )
+                }.sortedByDescending { it.lastMessageAt ?: "" }
+                incoming = cached.filter { it.relationType == "incoming" }.map {
+                    PendingRequestSummary(it.friendshipId, it.friendId, it.username)
+                }
+                outgoing = cached.filter { it.relationType == "outgoing" }.map {
+                    PendingRequestSummary(it.friendshipId, it.friendId, it.username)
+                }
+                isLoading = false
+            }
+        }
+    }
+
     suspend fun refresh() {
         if (friends.isEmpty() && incoming.isEmpty()) {
             isLoading = true
         }
         loadError = null
-        socialRepository.loadFriendsAndRequests()
+        socialRepository.syncFriendsToCache()
             .onSuccess { (inc, acc, out) ->
                 incoming = inc
                 friends = acc
@@ -252,7 +280,7 @@ fun FriendsScreen(
                         modifier = Modifier.fillMaxWidth().padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = UsloopColors.Ink)
+                        UsloopDoodleLoader()
                     }
                 }
             } else if (loadError != null) {

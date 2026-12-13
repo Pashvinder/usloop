@@ -1,6 +1,11 @@
 package com.usloop.app.ui.theme
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -290,5 +295,46 @@ fun TinyCameraDoodle(
             radius = 2.dp.toPx(),
             center = Offset(w * 0.75f, h * 0.44f)
         )
+    }
+}
+
+@Composable
+fun UsloopDoodleLoader(
+    modifier: Modifier = Modifier.size(56.dp)
+) {
+    val transition = rememberInfiniteTransition(label = "doodleLoader")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * Math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "phase"
+    )
+    val ink = UsloopColors.Ink
+    val peach = UsloopColors.Peach
+    val sky = UsloopColors.Sky
+    val rose = UsloopColors.Rose
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val loop = Path().apply {
+            moveTo(w * 0.5f, h * 0.5f)
+            cubicTo(w * 0.35f, h * 0.25f, w * 0.12f, h * 0.3f, w * 0.12f, h * 0.5f)
+            cubicTo(w * 0.12f, h * 0.7f, w * 0.35f, h * 0.75f, w * 0.5f, h * 0.5f)
+            cubicTo(w * 0.65f, h * 0.25f, w * 0.88f, h * 0.3f, w * 0.88f, h * 0.5f)
+            cubicTo(w * 0.88f, h * 0.7f, w * 0.65f, h * 0.75f, w * 0.5f, h * 0.5f)
+        }
+        drawPath(loop, color = ink, style = stroke)
+
+        val dotX = w * 0.5f + kotlin.math.cos(phase) * (w * 0.30f)
+        val dotY = h * 0.5f + kotlin.math.sin(phase * 2f) * (h * 0.14f)
+        val dotColor = if (kotlin.math.cos(phase) >= 0f) sky else peach
+        drawCircle(color = dotColor, radius = 5.dp.toPx(), center = Offset(dotX, dotY))
+        drawCircle(color = ink, radius = 5.dp.toPx(), center = Offset(dotX, dotY), style = Stroke(width = 1.8.dp.toPx()))
+        drawCircle(color = rose, radius = 3.dp.toPx(), center = Offset(w * 0.5f, h * 0.78f))
     }
 }

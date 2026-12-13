@@ -48,7 +48,17 @@ class ReminderReceiver : BroadcastReceiver() {
 
                         val now = System.currentTimeMillis()
                         val body = when (step) {
-                            ReminderScheduler.STEP_ONE_HOUR -> "Time for a clip. What are you up to?"
+                            ReminderScheduler.STEP_ONE_HOUR -> {
+                                val uname = app.authRepository.currentUsername() ?: "friend"
+                                val (idx, msg) = ReminderTemplates.pickMessage(
+                                    username = uname,
+                                    recentIndices = app.preferences.recentReminderIndices,
+                                    nowMs = now
+                                )
+                                app.preferences.recentReminderIndices =
+                                    (app.preferences.recentReminderIndices + idx).takeLast(5)
+                                msg
+                            }
                             ReminderScheduler.STEP_SKIPPED -> "You skipped recording."
                             else -> "You missed this one. Your vlog has a gap."
                         }

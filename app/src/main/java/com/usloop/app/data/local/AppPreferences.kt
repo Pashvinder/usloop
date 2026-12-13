@@ -3,10 +3,11 @@ package com.usloop.app.data.local
 import android.content.Context
 import android.content.SharedPreferences
 
-enum class ClipDurationOption(val seconds: Int, val label: String) {
+enum class ClipDurationOption(val seconds: Int, val label: String, val isBoomerang: Boolean = false) {
     THREE_SECONDS(3, "3s"),
     FIVE_SECONDS(5, "5s"),
-    TWO_MINUTES(120, "2 min");
+    TWO_MINUTES(120, "2 min"),
+    BOOMERANG(2, "Boomerang", isBoomerang = true);
 
     companion object {
         fun fromSeconds(seconds: Int): ClipDurationOption {
@@ -63,6 +64,13 @@ class AppPreferences(context: Context) {
         get() = prefs.getFloat(KEY_FLASH_INTENSITY, 0.85f).coerceIn(0.2f, 1f)
         set(value) = prefs.edit().putFloat(KEY_FLASH_INTENSITY, value.coerceIn(0.2f, 1f)).apply()
 
+    var recentReminderIndices: List<Int>
+        get() = prefs.getString(KEY_RECENT_REMINDERS, "")
+            .orEmpty()
+            .split(",")
+            .mapNotNull { it.toIntOrNull() }
+        set(value) = prefs.edit().putString(KEY_RECENT_REMINDERS, value.takeLast(5).joinToString(",")).apply()
+
     companion object {
         private const val KEY_CLIP_SECONDS = "clip_seconds"
         private const val KEY_HAS_RECORDED = "has_recorded_clip"
@@ -74,5 +82,6 @@ class AppPreferences(context: Context) {
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_FLASH_WARMTH = "front_flash_warmth"
         private const val KEY_FLASH_INTENSITY = "front_flash_intensity"
+        private const val KEY_RECENT_REMINDERS = "recent_reminder_indices"
     }
 }

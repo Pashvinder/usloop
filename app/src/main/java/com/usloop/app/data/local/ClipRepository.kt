@@ -23,6 +23,8 @@ class ClipRepository(
 
     fun observeTodayCount(): Flow<Int> = clipDao.observeSavedCountForDate(todayDateString())
 
+    fun observeAllSavedClips(): Flow<List<ClipEntity>> = clipDao.observeAllSavedClips()
+
     fun observeClipsForDate(date: String): Flow<List<ClipEntity>> =
         clipDao.observeSavedClipsForDate(date)
 

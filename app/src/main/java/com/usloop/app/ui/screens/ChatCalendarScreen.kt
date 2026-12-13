@@ -43,7 +43,6 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PersonRemove
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -95,6 +94,7 @@ import com.usloop.app.ui.theme.JournalCard
 import com.usloop.app.ui.theme.JournalChip
 import com.usloop.app.ui.theme.JournalTextButton
 import com.usloop.app.ui.theme.UsloopColors
+import com.usloop.app.ui.theme.UsloopDoodleLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -135,8 +135,9 @@ fun ChatCalendarScreen(
     val isMyVlogsOnly = friend == null
 
     var activeSubTab by remember { mutableStateOf(if (isMyVlogsOnly) 1 else 0) } // 0 = Chat, 1 = Calendar
+    var messageLimit by remember { mutableStateOf(30) }
     var messages by remember { mutableStateOf<List<MessageDto>>(emptyList()) }
-    var chatLoading by remember { mutableStateOf(!isMyVlogsOnly) }
+    var chatLoading by remember { mutableStateOf(false) }
     var chatError by remember { mutableStateOf<String?>(null) }
 
     var calendarVlogs by remember { mutableStateOf<Map<String, CalendarDayVlogs>>(emptyMap()) }
@@ -148,17 +149,39 @@ fun ChatCalendarScreen(
     var dayChoiceVlogs by remember { mutableStateOf<CalendarDayVlogs?>(null) }
     var showRemoveFriendConfirm by remember { mutableStateOf(false) }
 
+    // Instant local-first chat cache observation
+    LaunchedEffect(friend?.friendId, messageLimit) {
+        if (friend == null) return@LaunchedEffect
+        socialRepository.observeCachedConversation(friend.friendId, messageLimit).collect { cached ->
+            if (cached.isNotEmpty()) {
+                messages = cached.reversed().map {
+                    MessageDto(
+                        id = it.serverId,
+                        sender = it.sender,
+                        receiver = it.receiver,
+                        body = if (it.isPending) "${it.body} (sending...)" else it.body,
+                        vlogId = it.vlogId,
+                        createdAt = it.createdAt
+                    )
+                }
+                chatLoading = false
+            }
+        }
+    }
+
     suspend fun loadChat() {
         if (friend == null) return
+        if (messages.isEmpty()) chatLoading = true
         chatError = null
-        socialRepository.loadMessages(friend.friendId)
+        socialRepository.syncLatestMessagesToCache(friend.friendId, messageLimit)
             .onSuccess {
-                messages = it
                 chatLoading = false
             }
             .onFailure { err ->
                 chatLoading = false
-                chatError = err.message ?: "Could not load chat."
+                if (messages.isEmpty()) {
+                    chatError = err.message ?: "Could not load chat."
+                }
             }
     }
 
@@ -307,11 +330,8 @@ fun ChatCalendarScreen(
                 onReplyToVlog = { replyVlog = it },
                 onSend = { text, vlogId ->
                     scope.launch {
-                        socialRepository.sendMessage(friend.friendId, text, vlogId)
-                            .onSuccess {
-                                replyVlog = null
-                                loadChat()
-                            }
+                        replyVlog = null
+                        socialRepository.sendMessageOptimistic(friend.friendId, text, vlogId)
                     }
                 }
             )
@@ -457,8 +477,7 @@ private fun ChatTabContent(
         Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 14.dp)) {
             when {
                 isLoading -> {
-                    CircularProgressIndicator(
-                        color = UsloopColors.Ink,
+                    UsloopDoodleLoader(
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
@@ -738,7 +757,7 @@ private fun CalendarTabContent(
 
         if (isLoading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = UsloopColors.Ink)
+                UsloopDoodleLoader()
             }
             return
         }
@@ -1025,13 +1044,25 @@ fun VlogPlayerDialog(
                     }
                 }
 
+                var showTapFeedback by remember { mutableStateOf(false) }
+                LaunchedEffect(showTapFeedback) {
+                    if (showTapFeedback) {
+                        delay(550L)
+                        showTapFeedback = false
+                    }
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(9f / 14f)
                         .clip(HandDrawnChipShape)
                         .background(Color.Black, HandDrawnChipShape)
-                        .border(2.dp, UsloopColors.Ink, HandDrawnChipShape),
+                        .border(2.dp, UsloopColors.Ink, HandDrawnChipShape)
+                        .clickable(enabled = partFiles != null) {
+                            if (player.isPlaying) player.pause() else player.play()
+                            showTapFeedback = true
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     when {
@@ -1044,7 +1075,7 @@ fun VlogPlayerDialog(
                             )
                         }
                         partFiles == null -> {
-                            CircularProgressIndicator(color = UsloopColors.Paper)
+                            UsloopDoodleLoader()
                         }
                         else -> {
                             AndroidView(
@@ -1057,6 +1088,46 @@ fun VlogPlayerDialog(
                                 },
                                 modifier = Modifier.fillMaxSize()
                             )
+
+                            if (showTapFeedback || !isPlaying) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .size(56.dp)
+                                        .background(Color.Black.copy(alpha = 0.45f), HandDrawnChipShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        contentDescription = if (isPlaying) "Pause" else "Play",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 10.dp, bottom = 34.dp)
+                                    .size(40.dp)
+                                    .clip(HandDrawnChipShape)
+                                    .background(UsloopColors.Paper.copy(alpha = 0.85f), HandDrawnChipShape)
+                                    .border(1.5.dp, UsloopColors.Ink, HandDrawnChipShape)
+                                    .clickable { isMuted = !isMuted },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isMuted) {
+                                        Icons.AutoMirrored.Outlined.VolumeOff
+                                    } else {
+                                        Icons.AutoMirrored.Outlined.VolumeUp
+                                    },
+                                    contentDescription = if (isMuted) "Unmute" else "Mute",
+                                    tint = UsloopColors.Ink,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1089,45 +1160,6 @@ fun VlogPlayerDialog(
                         inactiveTrackColor = UsloopColors.PaperBorderTint
                     )
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    JournalButton(
-                        onClick = { if (player.isPlaying) player.pause() else player.play() },
-                        modifier = Modifier.weight(1f),
-                        containerColor = UsloopColors.Paper
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = UsloopColors.Ink,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isPlaying) "Pause" else "Play", style = MaterialTheme.typography.labelMedium)
-                    }
-
-                    JournalButton(
-                        onClick = { isMuted = !isMuted },
-                        modifier = Modifier.weight(1f),
-                        containerColor = UsloopColors.Paper
-                    ) {
-                        Icon(
-                            imageVector = if (isMuted) {
-                                Icons.AutoMirrored.Outlined.VolumeOff
-                            } else {
-                                Icons.AutoMirrored.Outlined.VolumeUp
-                            },
-                            contentDescription = "Mute",
-                            tint = UsloopColors.Ink,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isMuted) "Muted" else "Sound", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
