@@ -44,5 +44,16 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="mediaProcessing|dataSync"
             tools:node="merge" />
+
+        <receiver
+            android:name=".notifications.ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="com.usloop.app.ACTION_CLIP_REMINDER" />
+                <action android:name="com.usloop.app.ACTION_MAKE_VLOG_REMINDER" />
+                <action android:name="com.usloop.app.ACTION_AUTO_VLOG" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

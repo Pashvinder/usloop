@@ -1,9 +1,11 @@
 package com.usloop.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,22 +39,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
-import android.widget.Toast
-import androidx.compose.foundation.Image
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.usloop.app.data.remote.FriendSummary
+import com.usloop.app.notifications.ReminderScheduler
 import com.usloop.app.ui.screens.CameraScreen
+import com.usloop.app.ui.screens.ChatCalendarScreen
+import com.usloop.app.ui.screens.FriendsScreen
 import com.usloop.app.ui.screens.LoginScreen
 import com.usloop.app.ui.screens.PermissionsGateScreen
 import com.usloop.app.ui.screens.PreviewScreen
 import com.usloop.app.ui.screens.TodayScreen
 import com.usloop.app.ui.screens.readPermissionState
 import com.usloop.app.ui.theme.HandDrawnChipShape
-import com.usloop.app.ui.theme.TinyCameraDoodle
 import com.usloop.app.ui.theme.UsloopColors
 import com.usloop.app.ui.theme.UsloopTheme
 import io.github.jan.supabase.auth.status.SessionStatus
+import kotlinx.coroutines.launch
 
 enum class MainTab(val label: String, val icon: ImageVector) {
     CAMERA("Camera", Icons.Outlined.Videocam),
@@ -61,22 +66,44 @@ enum class MainTab(val label: String, val icon: ImageVector) {
 }
 
 class MainActivity : ComponentActivity() {
+    private var initialTabState by mutableStateOf(MainTab.CAMERA)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        initialTabState = tabFromIntent(intent)
         val app = application as UsloopApplication
 
         setContent {
             UsloopTheme {
-                UsloopAppRoot(app = app)
+                UsloopAppRoot(
+                    app = app,
+                    requestedTab = initialTabState
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        initialTabState = tabFromIntent(intent)
+    }
+
+    private fun tabFromIntent(intent: Intent?): MainTab {
+        return when (intent?.getStringExtra(ReminderScheduler.EXTRA_TARGET_TAB)) {
+            "today" -> MainTab.TODAY
+            "friends" -> MainTab.FRIENDS
+            else -> MainTab.CAMERA
         }
     }
 }
 
 @Composable
-fun UsloopAppRoot(app: UsloopApplication) {
-    val context = androidx.compose.ui.platform.LocalContext.current
+fun UsloopAppRoot(
+    app: UsloopApplication,
+    requestedTab: MainTab
+) {
+    val context = LocalContext.current
     val sessionStatus by app.authRepository.sessionStatus
         .collectAsStateWithLifecycle(initialValue = SessionStatus.Initializing)
     var forceLoggedIn by remember { mutableStateOf(false) }
@@ -84,9 +111,12 @@ fun UsloopAppRoot(app: UsloopApplication) {
     var permissionsReady by remember {
         mutableStateOf(readPermissionState(context).requiredGranted)
     }
-    var selectedTab by remember { mutableStateOf(MainTab.CAMERA) }
+    var selectedTab by remember(requestedTab) { mutableStateOf(requestedTab) }
     var isRecording by remember { mutableStateOf(false) }
     var previewClipId by remember { mutableStateOf<String?>(null) }
+
+    var openedFriendChat by remember { mutableStateOf<FriendSummary?>(null) }
+    var openedMyVlogs by remember { mutableStateOf(false) }
 
     val isAuthenticated = forceLoggedIn || when (sessionStatus) {
         is SessionStatus.Authenticated -> true
@@ -118,8 +148,23 @@ fun UsloopAppRoot(app: UsloopApplication) {
         PreviewScreen(
             clipId = currentPreviewId,
             clipRepository = app.clipRepository,
-            onDone = {
-                previewClipId = null
+            onDone = { previewClipId = null }
+        )
+        return
+    }
+
+    if (openedFriendChat != null || openedMyVlogs) {
+        ChatCalendarScreen(
+            friend = openedFriendChat,
+            socialRepository = app.socialRepository,
+            authRepository = app.authRepository,
+            onBack = {
+                openedFriendChat = null
+                openedMyVlogs = false
+            },
+            onFriendRemoved = {
+                openedFriendChat = null
+                openedMyVlogs = false
             }
         )
         return
@@ -156,18 +201,28 @@ fun UsloopAppRoot(app: UsloopApplication) {
                 MainTab.TODAY -> TodayScreen(
                     clipRepository = app.clipRepository,
                     vlogDao = app.database.vlogDao(),
+                    socialRepository = app.socialRepository,
                     onGoToCamera = { selectedTab = MainTab.CAMERA },
-                    onShareVlog = {
-                        Toast.makeText(
-                            context,
-                            "Sharing with friends is enabled once signed in.",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                    onGoToFriends = { selectedTab = MainTab.FRIENDS }
                 )
-                MainTab.FRIENDS -> SimplePlaceholderTab(
-                    title = "Friends",
-                    message = "Friends, chat and calendar are coming next."
+                MainTab.FRIENDS -> FriendsScreen(
+                    socialRepository = app.socialRepository,
+                    authRepository = app.authRepository,
+                    preferences = app.preferences,
+                    onOpenFriendChat = { openedFriendChat = it },
+                    onOpenMyVlogs = { openedMyVlogs = true },
+                    onRemindersChanged = {
+                        app.applicationScope.launch {
+                            val last = app.clipRepository.getLastSavedClipTime()
+                            ReminderScheduler.rescheduleAll(context, last)
+                        }
+                    },
+                    onLoggedOut = {
+                        forceLoggedIn = false
+                        openedFriendChat = null
+                        openedMyVlogs = false
+                        selectedTab = MainTab.CAMERA
+                    }
                 )
             }
         }
@@ -245,27 +300,5 @@ private fun SplashScreen() {
         )
         Spacer(Modifier.height(12.dp))
         Text(text = "USLOOP", style = MaterialTheme.typography.displayLarge)
-    }
-}
-
-@Composable
-private fun SimplePlaceholderTab(title: String, message: String) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(UsloopColors.Paper)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        TinyCameraDoodle()
-        Spacer(Modifier.height(12.dp))
-        Text(text = title, style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = UsloopColors.InkSoft
-        )
     }
 }

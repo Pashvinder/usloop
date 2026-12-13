@@ -76,6 +76,8 @@ import com.usloop.app.data.local.ClipEntity
 import com.usloop.app.data.local.ClipRepository
 import com.usloop.app.data.local.VlogDao
 import com.usloop.app.data.local.VlogEntity
+import com.usloop.app.data.remote.FriendSummary
+import com.usloop.app.data.remote.SocialRepository
 import com.usloop.app.media.GallerySaver
 import com.usloop.app.ui.theme.HandDrawnCardShape
 import com.usloop.app.ui.theme.HandDrawnChipShape
@@ -86,6 +88,7 @@ import com.usloop.app.ui.theme.SquiggleUnderline
 import com.usloop.app.ui.theme.TinyCameraDoodle
 import com.usloop.app.ui.theme.UsloopColors
 import com.usloop.app.workers.BuildVlogWorker
+import com.usloop.app.workers.ShareVlogWorker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,8 +103,9 @@ import java.util.Locale
 fun TodayScreen(
     clipRepository: ClipRepository,
     vlogDao: VlogDao,
+    socialRepository: SocialRepository,
     onGoToCamera: () -> Unit,
-    onShareVlog: (VlogEntity) -> Unit
+    onGoToFriends: () -> Unit
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -118,12 +122,27 @@ fun TodayScreen(
             .getWorkInfosForUniqueWorkFlow(BuildVlogWorker.uniqueWorkName(todayDate))
     }.collectAsStateWithLifecycle(initialValue = emptyList())
 
+    val shareWorkInfos by remember(todayDate) {
+        WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWorkFlow(ShareVlogWorker.uniqueWorkName(todayDate))
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+
     val activeWork = workInfos.firstOrNull()
     val isBuilding = activeWork?.state == WorkInfo.State.RUNNING ||
         activeWork?.state == WorkInfo.State.ENQUEUED
     val buildProgress = activeWork?.progress?.getInt(BuildVlogWorker.KEY_PROGRESS, 0) ?: 0
     val buildError = if (activeWork?.state == WorkInfo.State.FAILED) {
         activeWork.outputData.getString(BuildVlogWorker.KEY_ERROR) ?: "Could not build vlog."
+    } else {
+        null
+    }
+
+    val activeShareWork = shareWorkInfos.firstOrNull()
+    val isSharing = activeShareWork?.state == WorkInfo.State.RUNNING ||
+        activeShareWork?.state == WorkInfo.State.ENQUEUED
+    val shareProgress = activeShareWork?.progress?.getInt(ShareVlogWorker.KEY_PROGRESS, 0) ?: 0
+    val shareError = if (activeShareWork?.state == WorkInfo.State.FAILED) {
+        activeShareWork.outputData.getString(ShareVlogWorker.KEY_ERROR) ?: "Could not share vlog."
     } else {
         null
     }
@@ -142,7 +161,20 @@ fun TodayScreen(
     var clipToDelete by remember { mutableStateOf<ClipEntity?>(null) }
     var savingGallery by remember { mutableStateOf(false) }
 
+    var showShareConfirm by remember { mutableStateOf(false) }
+    var loadingShareFriends by remember { mutableStateOf(false) }
+    var shareFriends by remember { mutableStateOf<List<FriendSummary>>(emptyList()) }
+    var shareFriendsError by remember { mutableStateOf<String?>(null) }
+
     val hasNewClipsSinceVlog = todayVlog != null && clips.any { it.startedAt > todayVlog!!.builtAt }
+
+    // If an already-shared vlog was rebuilt by Remake vlog, automatically queue updating the shared copy
+    LaunchedEffect(todayVlog?.builtAt, todayVlog?.needsReshare) {
+        val v = todayVlog
+        if (v != null && v.shared && v.needsReshare && !isSharing) {
+            ShareVlogWorker.enqueue(context, v.vlogDate, emptyList())
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -277,8 +309,75 @@ fun TodayScreen(
                                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
-                        onShare = { onShareVlog(vlog) }
+                        onShare = {
+                            showShareConfirm = true
+                            loadingShareFriends = true
+                            shareFriendsError = null
+                            scope.launch {
+                                socialRepository.getAcceptedFriends()
+                                    .onSuccess { list ->
+                                        shareFriends = list
+                                        loadingShareFriends = false
+                                    }
+                                    .onFailure { err ->
+                                        loadingShareFriends = false
+                                        shareFriendsError = err.message ?: "Could not load friends."
+                                    }
+                            }
+                        }
                     )
+                }
+            }
+
+            if (isSharing) {
+                item {
+                    JournalCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = UsloopColors.Sky.copy(alpha = 0.45f)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Sharing vlog... $shareProgress%",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            LinearProgressIndicator(
+                                progress = { (shareProgress / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(8.dp).clip(HandDrawnChipShape),
+                                color = UsloopColors.Ink,
+                                trackColor = UsloopColors.Paper,
+                                strokeCap = StrokeCap.Round
+                            )
+                            if (activeShareWork?.state == WorkInfo.State.ENQUEUED) {
+                                Text(
+                                    text = "Queued. Will upload as soon as you are online.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = UsloopColors.InkSoft
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (shareError != null) {
+                item {
+                    JournalCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        containerColor = UsloopColors.Rose.copy(alpha = 0.35f)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(text = shareError, style = MaterialTheme.typography.bodyMedium)
+                            JournalTextButton(
+                                text = "Retry share",
+                                onClick = {
+                                    ShareVlogWorker.enqueue(
+                                        context,
+                                        todayDate,
+                                        shareFriends.map { it.friendId }
+                                    )
+                                },
+                                containerColor = UsloopColors.Peach
+                            )
+                        }
+                    }
                 }
             }
 
@@ -362,6 +461,74 @@ fun TodayScreen(
                 JournalTextButton(
                     text = "Keep",
                     onClick = { clipToDelete = null },
+                    containerColor = UsloopColors.Paper
+                )
+            }
+        )
+    }
+
+    if (showShareConfirm) {
+        AlertDialog(
+            onDismissRequest = { showShareConfirm = false },
+            containerColor = UsloopColors.Paper,
+            shape = HandDrawnCardShape,
+            modifier = Modifier.border(2.dp, UsloopColors.Ink, HandDrawnCardShape),
+            title = { Text("Share with friends", style = MaterialTheme.typography.titleLarge) },
+            text = {
+                when {
+                    loadingShareFriends -> {
+                        Text("Loading friends...", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    shareFriendsError != null -> {
+                        Text(
+                            text = "${shareFriendsError!!}\nIf offline, you can queue sharing for later.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    shareFriends.isEmpty() -> {
+                        Text(
+                            text = "You have no accepted friends yet. Add a friend on the Friends tab first.",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    else -> {
+                        val names = shareFriends.joinToString(", ") { "@${it.username}" }
+                        Text(
+                            text = "Send today's vlog to: $names",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (!loadingShareFriends && (shareFriends.isNotEmpty() || shareFriendsError != null)) {
+                    JournalTextButton(
+                        text = if (shareFriendsError != null) "Queue share" else "Share",
+                        onClick = {
+                            showShareConfirm = false
+                            ShareVlogWorker.enqueue(
+                                context,
+                                todayDate,
+                                shareFriends.map { it.friendId }
+                            )
+                        },
+                        containerColor = UsloopColors.Peach
+                    )
+                } else if (!loadingShareFriends && shareFriends.isEmpty()) {
+                    JournalTextButton(
+                        text = "Go to Friends",
+                        onClick = {
+                            showShareConfirm = false
+                            onGoToFriends()
+                        },
+                        containerColor = UsloopColors.Peach
+                    )
+                }
+            },
+            dismissButton = {
+                JournalTextButton(
+                    text = "Cancel",
+                    onClick = { showShareConfirm = false },
                     containerColor = UsloopColors.Paper
                 )
             }

@@ -8,9 +8,13 @@ import com.usloop.app.data.local.ClipRetentionManager
 import com.usloop.app.data.local.RoomRetentionStore
 import com.usloop.app.data.local.VlogEntity
 import com.usloop.app.data.remote.AuthRepository
+import com.usloop.app.data.remote.ShareManager
+import com.usloop.app.data.remote.SocialRepository
 import com.usloop.app.data.remote.SupabaseProvider
 import com.usloop.app.media.VlogBuilder
+import com.usloop.app.notifications.ReminderScheduler
 import com.usloop.app.workers.BuildVlogWorker
+import com.usloop.app.workers.SocialSyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +28,18 @@ class UsloopApplication : Application() {
     val preferences: AppPreferences by lazy { AppPreferences(this) }
     val authRepository: AuthRepository by lazy {
         AuthRepository(SupabaseProvider.client, preferences)
+    }
+    val socialRepository: SocialRepository by lazy {
+        SocialRepository(this, SupabaseProvider.client, authRepository, database.vlogDao())
+    }
+    val shareManager: ShareManager by lazy {
+        ShareManager(
+            context = this,
+            client = SupabaseProvider.client,
+            authRepository = authRepository,
+            clipDao = database.clipDao(),
+            vlogDao = database.vlogDao()
+        )
     }
     val clipRepository: ClipRepository by lazy {
         ClipRepository(this, database.clipDao(), database.vlogDao())
@@ -64,6 +80,8 @@ class UsloopApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         BuildVlogWorker.createChannelIfNeeded(this)
+        ReminderScheduler.createChannels(this)
+        SocialSyncWorker.schedule(this)
         applicationScope.launch {
             clipRepository.deleteUnsavedAndOrphanedClips()
             val now = System.currentTimeMillis()
@@ -74,6 +92,8 @@ class UsloopApplication : Application() {
                 includeToday = afterCutoff
             )
             retentionManager.cleanupExpiredClips(now)
+            val lastClip = clipRepository.getLastSavedClipTime()
+            ReminderScheduler.rescheduleAll(this@UsloopApplication, lastClip)
         }
     }
 }

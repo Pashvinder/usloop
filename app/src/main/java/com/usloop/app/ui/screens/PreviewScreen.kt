@@ -53,6 +53,7 @@ import androidx.media3.ui.PlayerView
 import com.usloop.app.data.local.ClipEntity
 import com.usloop.app.data.local.ClipRepository
 import com.usloop.app.media.GallerySaver
+import com.usloop.app.notifications.ReminderScheduler
 import com.usloop.app.ui.theme.HandDrawnCardShape
 import com.usloop.app.ui.theme.JournalButton
 import com.usloop.app.ui.theme.JournalTextButton
@@ -121,6 +122,7 @@ fun PreviewScreen(
                 ?: player.duration.takeIf { it > 0L }
                 ?: 1000L
             clipRepository.confirmClipSaved(clipId, measuredDuration)
+            ReminderScheduler.onClipSaved(context, System.currentTimeMillis())
             onDone()
         }
     }
