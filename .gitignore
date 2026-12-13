@@ -1,0 +1,28 @@
+# Gradle & Android Studio
+.gradle/
+build/
+*/build/
+.idea/
+*.iml
+.cxx/
+captures/
+.externalNativeBuild/
+
+# Local config, secrets, keys
+local.properties
+*.keystore
+*.jks
+.env
+.env.*
+
+# Release artifacts & user media
+release/
+*.apk
+*.aab
+*.mp4
+*.mov
+*.zip
+
+# OS files
+.DS_Store
+Thumbs.db
