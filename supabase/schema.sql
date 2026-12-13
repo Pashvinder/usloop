@@ -1,6 +1,14 @@
 create table profiles (
   id uuid primary key references auth.users on delete cascade,
-  username text unique not null check (username ~ '^[a-z0-9_]{3,20}$'));
+  username text unique not null check (username ~ '^[a-z0-9_]{3,20}$'),
+  avatar_path text,
+  avatar_decor text);
+
+create table nicknames (
+  owner uuid not null references profiles on delete cascade,
+  friend uuid not null references profiles on delete cascade,
+  nickname text not null check (length(nickname) between 1 and 30),
+  primary key (owner, friend));
 
 create table friendships (
   id uuid primary key default gen_random_uuid(),
@@ -39,12 +47,17 @@ create function can_view(v uuid) returns boolean language sql security definer s
     where s.vlog_id=v and s.friend=auth.uid() and are_friends(g.owner)) $$;
 
 alter table profiles enable row level security;
+alter table nicknames enable row level security;
 alter table friendships enable row level security;
 alter table vlogs enable row level security;
 alter table vlog_shares enable row level security;
 alter table messages enable row level security;
 
 create policy p_read on profiles for select to authenticated using (true);
+create policy p_update on profiles for update to authenticated using (id=auth.uid()) with check (id=auth.uid());
+revoke update on profiles from authenticated;
+grant update (avatar_path, avatar_decor) on profiles to authenticated;
+create policy n_owner on nicknames for all to authenticated using (owner=auth.uid()) with check (owner=auth.uid());
 create policy f_read on friendships for select to authenticated using (auth.uid() in (requester,addressee));
 create policy f_ask on friendships for insert to authenticated with check (requester=auth.uid() and status='pending');
 create policy f_accept on friendships for update to authenticated using (addressee=auth.uid()) with check (addressee=auth.uid() and status='accepted');
@@ -68,5 +81,12 @@ create policy o_all on storage.objects for all to authenticated
   with check (bucket_id='vlogs' and (storage.foldername(name))[1]=auth.uid()::text);
 create policy o_read on storage.objects for select to authenticated
   using (bucket_id='vlogs' and can_view(((storage.foldername(name))[2])::uuid));
+
+insert into storage.buckets (id, name, public) values ('avatars','avatars',false);
+create policy a_write on storage.objects for all to authenticated
+  using (bucket_id='avatars' and (storage.foldername(name))[1]=auth.uid()::text)
+  with check (bucket_id='avatars' and (storage.foldername(name))[1]=auth.uid()::text);
+create policy a_read on storage.objects for select to authenticated
+  using (bucket_id='avatars');
 
 alter publication supabase_realtime add table messages, friendships, vlog_shares;
