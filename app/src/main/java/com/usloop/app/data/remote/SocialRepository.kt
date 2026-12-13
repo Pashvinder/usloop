@@ -80,6 +80,19 @@ class SocialRepository(
                         .associateBy { it.id }
                 }
 
+                val nicknamesById = if (otherIds.isEmpty()) {
+                    emptyMap()
+                } else {
+                    runCatching {
+                        client.postgrest["nicknames"]
+                            .select {
+                                filter { eq("owner", myId) }
+                            }
+                            .decodeList<NicknameDto>()
+                            .associate { it.friend to it.nickname }
+                    }.getOrDefault(emptyMap())
+                }
+
                 val messages = if (otherIds.isEmpty()) {
                     emptyList()
                 } else {
@@ -119,11 +132,15 @@ class SocialRepository(
                             val latest = convoMsgs.firstOrNull()
                             val lastIncomingId = convoMsgs.firstOrNull { it.sender == otherId }?.id ?: 0L
                             val lastSeenId = readPrefs.getLong("seen_$otherId", 0L)
+                            val profile = profilesById[otherId]
                             accepted.add(
                                 FriendSummary(
                                     friendshipId = f.id,
                                     friendId = otherId,
                                     username = username,
+                                    nickname = nicknamesById[otherId],
+                                    avatarPath = profile?.avatarPath,
+                                    avatarDecor = profile?.avatarDecor,
                                     lastMessage = latest?.body,
                                     lastMessageAt = latest?.createdAt,
                                     hasUnread = lastIncomingId > lastSeenId
@@ -434,4 +451,99 @@ class SocialRepository(
     suspend fun unsubscribeRealtime() {
         runCatching { client.realtime.removeAllChannels() }
     }
+
+    suspend fun getProfile(userId: String): ProfileDto? = withContext(Dispatchers.IO) {
+        runCatching {
+            client.postgrest["profiles"]
+                .select { filter { eq("id", userId) } }
+                .decodeSingleOrNull<ProfileDto>()
+        }.getOrNull()
+    }
+
+    suspend fun updateMyAvatarDecor(decor: String?): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val myId = authRepository.currentUserId() ?: error("Not logged in.")
+            val current = getProfile(myId)
+            client.postgrest["profiles"].update(
+                ProfileAvatarUpdateDto(
+                    avatarPath = current?.avatarPath,
+                    avatarDecor = decor?.takeIf { it != "none" }
+                )
+            ) {
+                filter { eq("id", myId) }
+            }
+            Unit
+        }
+    }
+
+    suspend fun uploadMyAvatar(jpegBytes: ByteArray): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val myId = authRepository.currentUserId() ?: error("Not logged in.")
+            val path = "$myId/avatar.jpg"
+            client.storage["avatars"].upload(path, jpegBytes) {
+                upsert = true
+            }
+            val current = getProfile(myId)
+            client.postgrest["profiles"].update(
+                ProfileAvatarUpdateDto(
+                    avatarPath = path,
+                    avatarDecor = current?.avatarDecor
+                )
+            ) {
+                filter { eq("id", myId) }
+            }
+            File(cacheRoot, "avatar_$myId.jpg").writeBytes(jpegBytes)
+            path
+        }
+    }
+
+    suspend fun getOrDownloadAvatar(userId: String, avatarPath: String?): File? =
+        withContext(Dispatchers.IO) {
+            if (avatarPath.isNullOrBlank()) return@withContext null
+            val cached = File(cacheRoot, "avatar_$userId.jpg")
+            if (cached.exists() && cached.length() > 0L) return@withContext cached
+            runCatching {
+                val bytes = client.storage["avatars"].downloadAuthenticated(avatarPath)
+                cached.writeBytes(bytes)
+                cached
+            }.getOrNull()
+        }
+
+    suspend fun getNickname(friendId: String): String? = withContext(Dispatchers.IO) {
+        val myId = authRepository.currentUserId() ?: return@withContext null
+        runCatching {
+            client.postgrest["nicknames"]
+                .select {
+                    filter {
+                        eq("owner", myId)
+                        eq("friend", friendId)
+                    }
+                }
+                .decodeSingleOrNull<NicknameDto>()
+                ?.nickname
+        }.getOrNull()
+    }
+
+    suspend fun setNickname(friendId: String, rawNickname: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val myId = authRepository.currentUserId() ?: error("Not logged in.")
+                val trimmed = rawNickname.trim().take(30)
+                if (trimmed.isEmpty()) {
+                    client.postgrest["nicknames"].delete {
+                        filter {
+                            eq("owner", myId)
+                            eq("friend", friendId)
+                        }
+                    }
+                } else {
+                    client.postgrest["nicknames"].upsert(
+                        NicknameDto(owner = myId, friend = friendId, nickname = trimmed)
+                    ) {
+                        onConflict = "owner,friend"
+                    }
+                }
+                Unit
+            }
+        }
 }

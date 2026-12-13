@@ -6,7 +6,22 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class ProfileDto(
     val id: String,
-    val username: String
+    val username: String,
+    @SerialName("avatar_path") val avatarPath: String? = null,
+    @SerialName("avatar_decor") val avatarDecor: String? = null
+)
+
+@Serializable
+data class ProfileAvatarUpdateDto(
+    @SerialName("avatar_path") val avatarPath: String? = null,
+    @SerialName("avatar_decor") val avatarDecor: String? = null
+)
+
+@Serializable
+data class NicknameDto(
+    val owner: String,
+    val friend: String,
+    val nickname: String
 )
 
 @Serializable
@@ -66,10 +81,16 @@ data class FriendSummary(
     val friendshipId: String,
     val friendId: String,
     val username: String,
+    val nickname: String? = null,
+    val avatarPath: String? = null,
+    val avatarDecor: String? = null,
     val lastMessage: String?,
     val lastMessageAt: String?,
     val hasUnread: Boolean
-)
+) {
+    val displayName: String
+        get() = nickname?.takeIf { it.isNotBlank() } ?: "@$username"
+}
 
 data class PendingRequestSummary(
     val friendshipId: String,

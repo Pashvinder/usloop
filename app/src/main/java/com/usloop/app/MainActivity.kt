@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,6 +53,7 @@ import com.usloop.app.ui.screens.FriendsScreen
 import com.usloop.app.ui.screens.LoginScreen
 import com.usloop.app.ui.screens.PermissionsGateScreen
 import com.usloop.app.ui.screens.PreviewScreen
+import com.usloop.app.ui.screens.ProfileScreen
 import com.usloop.app.ui.screens.TodayScreen
 import com.usloop.app.ui.screens.readPermissionState
 import com.usloop.app.ui.theme.HandDrawnChipShape
@@ -62,7 +65,8 @@ import kotlinx.coroutines.launch
 enum class MainTab(val label: String, val icon: ImageVector) {
     CAMERA("Camera", Icons.Outlined.Videocam),
     TODAY("Today", Icons.Outlined.Movie),
-    FRIENDS("Friends", Icons.Outlined.Group)
+    FRIENDS("Friends", Icons.Outlined.Group),
+    ME("Me", Icons.Outlined.Person)
 }
 
 class MainActivity : ComponentActivity() {
@@ -75,10 +79,23 @@ class MainActivity : ComponentActivity() {
         val app = application as UsloopApplication
 
         setContent {
-            UsloopTheme {
+            val systemDark = isSystemInDarkTheme()
+            var themeMode by remember { mutableStateOf(app.preferences.themeMode) }
+            val isDark = when (themeMode) {
+                "dark" -> true
+                "light" -> false
+                else -> systemDark
+            }
+            UsloopTheme(darkTheme = isDark) {
                 UsloopAppRoot(
                     app = app,
-                    requestedTab = initialTabState
+                    requestedTab = initialTabState,
+                    isDarkTheme = isDark,
+                    onToggleTheme = { dark ->
+                        val next = if (dark) "dark" else "light"
+                        app.preferences.themeMode = next
+                        themeMode = next
+                    }
                 )
             }
         }
@@ -101,7 +118,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun UsloopAppRoot(
     app: UsloopApplication,
-    requestedTab: MainTab
+    requestedTab: MainTab,
+    isDarkTheme: Boolean,
+    onToggleTheme: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val sessionStatus by app.authRepository.sessionStatus
@@ -116,6 +135,7 @@ fun UsloopAppRoot(
     var previewClipId by remember { mutableStateOf<String?>(null) }
 
     var openedFriendChat by remember { mutableStateOf<FriendSummary?>(null) }
+    var openedFriendProfile by remember { mutableStateOf<FriendSummary?>(null) }
     var openedMyVlogs by remember { mutableStateOf(false) }
 
     val isAuthenticated = forceLoggedIn || when (sessionStatus) {
@@ -153,6 +173,27 @@ fun UsloopAppRoot(
         return
     }
 
+    val friendProfile = openedFriendProfile
+    if (friendProfile != null) {
+        ProfileScreen(
+            friend = friendProfile,
+            socialRepository = app.socialRepository,
+            authRepository = app.authRepository,
+            preferences = app.preferences,
+            isDarkTheme = isDarkTheme,
+            onToggleTheme = onToggleTheme,
+            onBack = { openedFriendProfile = null },
+            onNicknameChanged = { newNick ->
+                val updated = friendProfile.copy(nickname = newNick)
+                openedFriendProfile = updated
+                if (openedFriendChat?.friendId == updated.friendId) {
+                    openedFriendChat = updated
+                }
+            }
+        )
+        return
+    }
+
     if (openedFriendChat != null || openedMyVlogs) {
         ChatCalendarScreen(
             friend = openedFriendChat,
@@ -161,6 +202,9 @@ fun UsloopAppRoot(
             onBack = {
                 openedFriendChat = null
                 openedMyVlogs = false
+            },
+            onOpenFriendProfile = { f ->
+                openedFriendProfile = f
             },
             onFriendRemoved = {
                 openedFriendChat = null
@@ -220,9 +264,18 @@ fun UsloopAppRoot(
                     onLoggedOut = {
                         forceLoggedIn = false
                         openedFriendChat = null
+                        openedFriendProfile = null
                         openedMyVlogs = false
                         selectedTab = MainTab.CAMERA
                     }
+                )
+                MainTab.ME -> ProfileScreen(
+                    friend = null,
+                    socialRepository = app.socialRepository,
+                    authRepository = app.authRepository,
+                    preferences = app.preferences,
+                    isDarkTheme = isDarkTheme,
+                    onToggleTheme = onToggleTheme
                 )
             }
         }
@@ -253,7 +306,7 @@ private fun UsloopBottomBar(
                 val bg = if (selected) UsloopColors.Peach else UsloopColors.Paper
                 Row(
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 88.dp, minHeight = 48.dp)
+                        .defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
                         .clip(HandDrawnChipShape)
                         .background(bg, HandDrawnChipShape)
                         .then(
@@ -264,19 +317,21 @@ private fun UsloopBottomBar(
                             }
                         )
                         .clickable { onSelectTab(tab) }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val fg = if (selected) UsloopColors.OnPastel else UsloopColors.Ink
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = tab.label,
-                        tint = UsloopColors.Ink,
-                        modifier = Modifier.size(22.dp)
+                        tint = fg,
+                        modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelLarge
+                        style = MaterialTheme.typography.labelMedium,
+                        color = fg
                     )
                 }
             }

@@ -87,6 +87,7 @@ import com.usloop.app.data.remote.MessageDto
 import com.usloop.app.data.remote.SocialRepository
 import com.usloop.app.data.remote.VlogDto
 import com.usloop.app.data.remote.VlogItem
+import com.usloop.app.ui.components.AvatarView
 import com.usloop.app.ui.theme.HandDrawnCardShape
 import com.usloop.app.ui.theme.HandDrawnChipShape
 import com.usloop.app.ui.theme.JournalButton
@@ -126,6 +127,7 @@ fun ChatCalendarScreen(
     socialRepository: SocialRepository,
     authRepository: AuthRepository,
     onBack: () -> Unit,
+    onOpenFriendProfile: (FriendSummary) -> Unit = {},
     onFriendRemoved: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -224,10 +226,31 @@ fun ChatCalendarScreen(
                     )
                 }
                 Spacer(Modifier.width(10.dp))
-                Text(
-                    text = if (friend != null) "@${friend.username}" else "My vlogs",
-                    style = MaterialTheme.typography.headlineMedium
-                )
+                if (friend != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { onOpenFriendProfile(friend) }
+                    ) {
+                        AvatarView(
+                            userId = friend.friendId,
+                            username = friend.username,
+                            avatarPath = friend.avatarPath,
+                            decorId = friend.avatarDecor,
+                            socialRepository = socialRepository,
+                            size = 38.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = friend.displayName,
+                            style = MaterialTheme.typography.headlineMedium
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "My vlogs",
+                        style = MaterialTheme.typography.headlineMedium
+                    )
+                }
             }
 
             if (friend != null) {
@@ -294,7 +317,7 @@ fun ChatCalendarScreen(
             )
         } else {
             CalendarTabContent(
-                friendUsername = friend?.username,
+                friendUsername = friend?.displayName,
                 calendarVlogs = calendarVlogs,
                 isLoading = calendarLoading,
                 error = calendarError,
@@ -783,7 +806,7 @@ private fun CalendarTabContent(
         Spacer(Modifier.height(16.dp))
         Text(
             text = if (friendUsername != null) {
-                "Tap a filled day to watch your vlog or @$friendUsername's vlog."
+                "Tap a filled day to watch your vlog or $friendUsername's vlog."
             } else {
                 "Tap any day with a thumbnail to watch your vlog."
             },

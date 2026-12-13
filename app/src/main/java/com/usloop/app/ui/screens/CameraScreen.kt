@@ -18,10 +18,11 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cameraswitch
@@ -42,11 +44,14 @@ import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,12 +60,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.usloop.app.data.local.AppPreferences
@@ -96,6 +106,8 @@ fun CameraScreen(
     }
     var useFrontCamera by remember { mutableStateOf(false) }
     var flashEnabled by remember { mutableStateOf(false) }
+    var flashWarmth by remember { mutableFloatStateOf(preferences.frontFlashWarmth) }
+    var flashIntensity by remember { mutableFloatStateOf(preferences.frontFlashIntensity) }
     var isRecording by remember { mutableStateOf(false) }
     var elapsedMs by remember { mutableLongStateOf(0L) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -125,19 +137,32 @@ fun CameraScreen(
     }
 
     val activity = context as? Activity
-    DisposableEffect(useFrontCamera, flashEnabled) {
+    val shouldBoostBrightness = useFrontCamera && flashEnabled && isRecording
+    DisposableEffect(shouldBoostBrightness, lifecycleOwner) {
         val window = activity?.window
-        if (window != null && useFrontCamera && flashEnabled) {
-            val lp = window.attributes
-            lp.screenBrightness = 1.0f
-            window.attributes = lp
-        }
-        onDispose {
+        fun restoreBrightness() {
             if (window != null) {
                 val lp = window.attributes
                 lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                 window.attributes = lp
             }
+        }
+        if (window != null && shouldBoostBrightness) {
+            val lp = window.attributes
+            lp.screenBrightness = 1.0f
+            window.attributes = lp
+        } else {
+            restoreBrightness()
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_DESTROY) {
+                restoreBrightness()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            restoreBrightness()
         }
     }
 
@@ -275,19 +300,42 @@ fun CameraScreen(
         0f
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(isRecording) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        if (!isRecording) {
+                            useFrontCamera = !useFrontCamera
+                        }
+                    }
+                )
+            }
+    ) {
         AndroidView(
             factory = { previewView },
             modifier = Modifier.fillMaxSize()
         )
 
-        // Front-camera white border flash
+        // Snapchat-style soft warm-white ring of light on front camera
         if (useFrontCamera && flashEnabled) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .border(BorderStroke(24.dp, Color.White))
-            )
+            val ringColor = lerp(Color(0xFFFFFFFF), Color(0xFFFFD8A8), flashWarmth)
+                .copy(alpha = (0.35f + 0.6f * flashIntensity).coerceIn(0f, 0.95f))
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val maxDim = size.maxDimension
+                drawRect(
+                    brush = Brush.radialGradient(
+                        0.0f to Color.Transparent,
+                        0.52f to Color.Transparent,
+                        0.82f to ringColor.copy(alpha = ringColor.alpha * 0.65f),
+                        1.0f to ringColor,
+                        center = center,
+                        radius = maxDim * 0.62f
+                    )
+                )
+            }
         }
 
         Column(
@@ -386,6 +434,63 @@ fun CameraScreen(
                     }
                     Spacer(Modifier.height(10.dp))
                 } else {
+                    if (useFrontCamera && flashEnabled) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth(0.82f)
+                                .clip(HandDrawnChipShape)
+                                .background(UsloopColors.Paper.copy(alpha = 0.92f), HandDrawnChipShape)
+                                .border(2.dp, UsloopColors.Ink, HandDrawnChipShape)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Warmth",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.width(68.dp)
+                                )
+                                Slider(
+                                    value = flashWarmth,
+                                    onValueChange = {
+                                        flashWarmth = it
+                                        preferences.frontFlashWarmth = it
+                                    },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = UsloopColors.Butter,
+                                        activeTrackColor = UsloopColors.Ink
+                                    ),
+                                    modifier = Modifier.weight(1f).height(28.dp)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Light",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    modifier = Modifier.width(68.dp)
+                                )
+                                Slider(
+                                    value = flashIntensity,
+                                    onValueChange = {
+                                        flashIntensity = it
+                                        preferences.frontFlashIntensity = it
+                                    },
+                                    valueRange = 0.2f..1f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = UsloopColors.Peach,
+                                        activeTrackColor = UsloopColors.Ink
+                                    ),
+                                    modifier = Modifier.weight(1f).height(28.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically

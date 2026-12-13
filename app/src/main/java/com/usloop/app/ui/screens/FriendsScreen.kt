@@ -58,6 +58,7 @@ import com.usloop.app.data.remote.AuthRepository
 import com.usloop.app.data.remote.FriendSummary
 import com.usloop.app.data.remote.PendingRequestSummary
 import com.usloop.app.data.remote.SocialRepository
+import com.usloop.app.ui.components.AvatarView
 import com.usloop.app.ui.theme.HandDrawnCardShape
 import com.usloop.app.ui.theme.HandDrawnChipShape
 import com.usloop.app.ui.theme.JournalButton
@@ -366,9 +367,18 @@ fun FriendsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                AvatarView(
+                                    userId = friend.friendId,
+                                    username = friend.username,
+                                    avatarPath = friend.avatarPath,
+                                    decorId = friend.avatarDecor,
+                                    socialRepository = socialRepository,
+                                    size = 44.dp
+                                )
+                                Spacer(Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "@${friend.username}",
+                                        text = friend.displayName,
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(

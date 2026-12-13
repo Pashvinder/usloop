@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -79,26 +81,30 @@ fun JournalButton(
     )
     val bgColor = if (enabled) containerColor else containerColor.copy(alpha = 0.45f)
     val borderColor = if (enabled) UsloopColors.Ink else UsloopColors.Ink.copy(alpha = 0.45f)
+    val isPaperFill = containerColor == UsloopColors.Paper || containerColor == UsloopColors.PaperBorderTint
+    val fgColor = if (isPaperFill) UsloopColors.Ink else UsloopColors.OnPastel
 
-    Row(
-        modifier = modifier
-            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-            .offset(y = pressOffset)
-            .clip(HandDrawnButtonShape)
-            .background(bgColor, HandDrawnButtonShape)
-            .border(BorderStroke(2.dp, borderColor), HandDrawnButtonShape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick
-            )
-            .padding(contentPadding),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        content = content
-    )
+    CompositionLocalProvider(LocalContentColor provides fgColor) {
+        Row(
+            modifier = modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .offset(y = pressOffset)
+                .clip(HandDrawnButtonShape)
+                .background(bgColor, HandDrawnButtonShape)
+                .border(BorderStroke(2.dp, borderColor), HandDrawnButtonShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick
+                )
+                .padding(contentPadding),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -115,10 +121,11 @@ fun JournalTextButton(
         containerColor = containerColor,
         enabled = enabled
     ) {
+        val fg = LocalContentColor.current
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,
-            color = if (enabled) UsloopColors.Ink else UsloopColors.Ink.copy(alpha = 0.5f)
+            color = if (enabled) fg else fg.copy(alpha = 0.5f)
         )
     }
 }
@@ -163,10 +170,11 @@ fun JournalChip(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
+        val textColor = if (selected) UsloopColors.OnPastel else UsloopColors.Ink
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
-            color = UsloopColors.Ink.copy(alpha = if (enabled) 1f else 0.5f)
+            color = textColor.copy(alpha = if (enabled) 1f else 0.5f)
         )
     }
 }

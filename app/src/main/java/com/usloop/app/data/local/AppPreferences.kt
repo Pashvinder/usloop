@@ -47,6 +47,22 @@ class AppPreferences(context: Context) {
         get() = prefs.getString(KEY_CACHED_USERNAME, null)
         set(value) = prefs.edit().putString(KEY_CACHED_USERNAME, value).apply()
 
+    // null = follow phone, "light", or "dark"
+    var themeMode: String?
+        get() = prefs.getString(KEY_THEME_MODE, null)
+        set(value) {
+            if (value == null) prefs.edit().remove(KEY_THEME_MODE).apply()
+            else prefs.edit().putString(KEY_THEME_MODE, value).apply()
+        }
+
+    var frontFlashWarmth: Float
+        get() = prefs.getFloat(KEY_FLASH_WARMTH, 0.35f).coerceIn(0f, 1f)
+        set(value) = prefs.edit().putFloat(KEY_FLASH_WARMTH, value.coerceIn(0f, 1f)).apply()
+
+    var frontFlashIntensity: Float
+        get() = prefs.getFloat(KEY_FLASH_INTENSITY, 0.85f).coerceIn(0.2f, 1f)
+        set(value) = prefs.edit().putFloat(KEY_FLASH_INTENSITY, value.coerceIn(0.2f, 1f)).apply()
+
     companion object {
         private const val KEY_CLIP_SECONDS = "clip_seconds"
         private const val KEY_HAS_RECORDED = "has_recorded_clip"
@@ -55,5 +71,8 @@ class AppPreferences(context: Context) {
         private const val KEY_REMINDER_END_HOUR = "reminder_end_hour"
         private const val KEY_LAST_SOCIAL_SYNC_MS = "last_social_sync_ms"
         private const val KEY_CACHED_USERNAME = "cached_username"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_FLASH_WARMTH = "front_flash_warmth"
+        private const val KEY_FLASH_INTENSITY = "front_flash_intensity"
     }
 }
