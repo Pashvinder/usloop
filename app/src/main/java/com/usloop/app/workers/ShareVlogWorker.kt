@@ -21,7 +21,7 @@ class ShareVlogWorker(
     override suspend fun doWork(): Result {
         val vlogDate = inputData.getString(KEY_VLOG_DATE) ?: return Result.failure()
         val app = applicationContext as UsloopApplication
-        val friendIds = inputData.getStringArray(KEY_FRIEND_IDS)?.toList().orEmpty()
+        val friendIds = inputData.getNullableStringArray(KEY_FRIEND_IDS)?.filterNotNull().orEmpty()
         val resolvedFriends = if (friendIds.isNotEmpty()) {
             friendIds
         } else {

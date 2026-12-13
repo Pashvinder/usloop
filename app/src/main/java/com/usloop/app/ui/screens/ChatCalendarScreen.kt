@@ -876,7 +876,7 @@ private fun CalendarDayCell(
             }
         } else if (hasAny) {
             val singleThumb = myThumb ?: friendThumb
-            val tint = if (dayVlogs?.myVlog != null) UsloopColors.Sky else UsloopColors.Peach
+            val tint = if (dayVlogs.myVlog != null) UsloopColors.Sky else UsloopColors.Peach
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -931,11 +931,30 @@ fun VlogPlayerDialog(
 
     var isPlaying by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(false) }
+    var partDurationsMs by remember { mutableStateOf<List<Long>>(emptyList()) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(vlog.durationMs.coerceAtLeast(1L)) }
 
     LaunchedEffect(partFiles) {
         val files = partFiles ?: return@LaunchedEffect
+        val measured = withContext(Dispatchers.IO) {
+            files.map { f ->
+                val mmr = android.media.MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(f.absolutePath)
+                    mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                        ?.toLongOrNull() ?: 1000L
+                } catch (_: Throwable) {
+                    1000L
+                } finally {
+                    runCatching { mmr.release() }
+                }
+            }
+        }
+        partDurationsMs = measured
+        val sum = measured.sum()
+        if (sum > 0L) durationMs = sum
+
         val items = files.map { MediaItem.fromUri(Uri.fromFile(it)) }
         player.setMediaItems(items)
         player.prepare()
@@ -946,15 +965,14 @@ fun VlogPlayerDialog(
         player.volume = if (isMuted) 0f else 1f
     }
 
-    LaunchedEffect(player) {
+    LaunchedEffect(player, partDurationsMs) {
         while (true) {
             isPlaying = player.isPlaying
-            val currentItemIdx = player.currentMediaItemIndex.coerceAtLeast(0)
-            positionMs = player.currentPosition.coerceAtLeast(0L)
-            val d = player.duration
-            if (d > 0L) durationMs = d
+            val idx = player.currentMediaItemIndex.coerceAtLeast(0)
+            val prefixSum = partDurationsMs.take(idx).sum()
+            positionMs = (prefixSum + player.currentPosition.coerceAtLeast(0L))
+                .coerceAtMost(durationMs)
             delay(200L)
-            if (currentItemIdx < 0) break
         }
     }
 
@@ -1025,7 +1043,22 @@ fun VlogPlayerDialog(
                     onValueChange = { frac ->
                         val t = (frac * durationMs).toLong()
                         positionMs = t
-                        player.seekTo(t)
+                        if (partDurationsMs.size <= 1) {
+                            player.seekTo(t)
+                        } else {
+                            var acc = 0L
+                            var targetIdx = 0
+                            var targetOffset = t
+                            for ((i, dur) in partDurationsMs.withIndex()) {
+                                if (t < acc + dur || i == partDurationsMs.lastIndex) {
+                                    targetIdx = i
+                                    targetOffset = (t - acc).coerceAtLeast(0L)
+                                    break
+                                }
+                                acc += dur
+                            }
+                            player.seekTo(targetIdx, targetOffset)
+                        }
                     },
                     colors = SliderDefaults.colors(
                         thumbColor = UsloopColors.Peach,

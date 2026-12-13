@@ -347,7 +347,7 @@ fun TodayScreen(
                                 trackColor = UsloopColors.Paper,
                                 strokeCap = StrokeCap.Round
                             )
-                            if (activeShareWork?.state == WorkInfo.State.ENQUEUED) {
+                            if (activeShareWork.state == WorkInfo.State.ENQUEUED) {
                                 Text(
                                     text = "Queued. Will upload as soon as you are online.",
                                     style = MaterialTheme.typography.bodyMedium,
